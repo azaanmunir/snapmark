@@ -30,6 +30,12 @@
     }),
     savePrefs: (patch) => invoke('save_prefs', { patch }),
     copyText: (text) => invoke('copy_text', { text }),
+    clipboardImage: async () => { // -> { rgba, w, h } or null
+      const b = new Uint8Array(await invoke('clipboard_image'));
+      if (b.length < 8) return null;
+      const v = new DataView(b.buffer, b.byteOffset, 8);
+      return { w: v.getUint32(0, true), h: v.getUint32(4, true), rgba: b.subarray(8) };
+    },
     // pin
     onPinInit: async (cb) => { // the image is pulled as raw bytes as soon as the page is up
       T().event.listen('pin:setOpacity', (e) => setOpacity(e.payload));

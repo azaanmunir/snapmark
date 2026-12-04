@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('snap', {
   finish: (payload) => ipcRenderer.invoke('overlay:finish', payload),
   savePrefs: (patch) => ipcRenderer.send('overlay:prefs', patch),
   copyText: (text) => ipcRenderer.send('clipboard:text', text),
+  clipboardImage: async () => { const png = await ipcRenderer.invoke('clipboard:image'); return png ? { png } : null; },
   // pin
   onPinInit: on('pin:init'),
   onPinZoomed: on('pin:zoomed'),

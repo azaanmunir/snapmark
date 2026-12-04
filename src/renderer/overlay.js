@@ -22,6 +22,8 @@
   let rgba = null; // raw pixels for the color picker
   let busy = false;
   let nextId = 1;
+  const IMGS = new Map(); // pasted screenshots: key -> ImageBitmap (shapes only store the key, so undo stays small)
+  let nextImg = 1;
 
   const PALETTE = ['#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#0A84FF', '#5E5CE6', '#FF2D55', '#FFFFFF', '#1C1C1E'];
 
@@ -59,6 +61,7 @@
     spotlight: ['radius'],
     measure: ['color'],
     eyedropper: ['pickNote'],
+    image: ['sideBySide'],
   };
 
   const S = {
@@ -202,6 +205,7 @@
       }));
     }
     elTools.appendChild(sep());
+    elTools.appendChild(btn({ icon: 'pasteImage', tip: `Paste a screenshot from the clipboard  ${SHIFTK}${MODK}V`, onClick: pasteImage }));
     elTools.appendChild(btn({ icon: 'undo', tip: `Undo  ${MODK}Z`, data: { act: 'undo' }, onClick: undo }));
     elTools.appendChild(btn({ icon: 'redo', tip: `Redo  ${SHIFTK}${MODK}Z`, data: { act: 'redo' }, onClick: redo }));
     syncTools();
@@ -313,6 +317,13 @@
           seg.appendChild(b);
         }
         elOpts.appendChild(seg);
+      } else if (o === 'sideBySide') {
+        elOpts.appendChild(btn({ icon: 'sideBySide', tip: 'Place side by side with the screenshot  (grows the selection)', onClick: sideBySide }));
+        const n = document.createElement('span');
+        n.className = 'note';
+        n.textContent = 'Drag a corner to resize (keeps the shape)  ·  Shift = free';
+        elOpts.appendChild(n);
+        elOpts.appendChild(sep());
       } else if (o === 'pickNote') {
         const n = document.createElement('span');
         n.className = 'note';
@@ -330,7 +341,7 @@
   function setTool(id) {
     commitText();
     S.tool = S.tool === id ? null : id;
-    if (S.tool && !(LABELED.includes(S.tool) && (selectedAnno() || {}).type === S.tool)) S.selectedId = null;
+    if (S.tool && !(LIVE.includes(S.tool) && (selectedAnno() || {}).type === S.tool)) S.selectedId = null;
     syncTools();
     buildOpts();
     updateCursor(S.mouse);
@@ -441,6 +452,9 @@
 
   // Step numbers and pointers can carry a text label (rendered like a text annotation beside them)
   const LABELED = ['text', 'number', 'pointer'];
+  // shapes you can grab again with their own tool active (click = select, drag = move, drag an end = adjust)
+  const LIVE = [...LABELED, 'line', 'arrow', 'measure'];
+  const ENDS = ['line', 'arrow', 'measure'];
   function labelInfo(a, text = a.label) {
     const bg = a.labelBg !== false;
     if (a.type === 'number') {
@@ -755,6 +769,14 @@
       case 'pointer': drawPointer(c, a); if (a.label) drawText(c, labelInfo(a)); break;
       case 'blur': drawBlur(c, a); break;
       case 'measure': drawMeasure(c, a); break;
+      case 'image': {
+        const im = IMGS.get(a.key);
+        if (!im || a.w < 1 || a.h < 1) break;
+        c.imageSmoothingEnabled = true;
+        c.imageSmoothingQuality = 'high';
+        c.drawImage(im, a.x, a.y, a.w, a.h);
+        break;
+      }
       default: break;
     }
     c.restore();
@@ -908,11 +930,11 @@
   // ---- editing existing shapes: which handles a shape has, and resizing
   function canEditSelected(a) {
     if (!a || S.phase !== 'edit') return false;
-    return !S.tool || (LABELED.includes(S.tool) && a.type === S.tool);
+    return !S.tool || (LIVE.includes(S.tool) && a.type === S.tool);
   }
 
   function handleKind(a) {
-    if (['rect', 'ellipse', 'blur', 'spotlight'].includes(a.type)) return 'box';
+    if (['rect', 'ellipse', 'blur', 'spotlight', 'image'].includes(a.type)) return 'box';
     if (['line', 'arrow', 'measure'].includes(a.type)) return 'line';
     if (['text', 'number', 'pointer'].includes(a.type)) return 'scale';
     return 'none';
@@ -926,7 +948,7 @@
   function annoHandles(a) {
     const kind = handleKind(a);
     if (kind === 'line') return [{ id: 'p1', x: a.x1, y: a.y1 }, { id: 'p2', x: a.x2, y: a.y2 }];
-    if (kind === 'box') return HANDLES.map((h) => ({ id: h, ...handlePos({ x: a.x, y: a.y, w: a.w, h: a.h }, h) }));
+    if (kind === 'box') return (a.type === 'image' ? ['nw', 'ne', 'se', 'sw'] : HANDLES).map((h) => ({ id: h, ...handlePos({ x: a.x, y: a.y, w: a.w, h: a.h }, h) }));
     if (kind === 'scale') {
       const b = bbox(a);
       return ['nw', 'ne', 'se', 'sw'].map((h) => ({ id: h, ...cornerOf(b, h) }));
@@ -955,7 +977,8 @@
       if (h.includes('e')) x1 += dx;
       if (h.includes('n')) y0 += dy;
       if (h.includes('s')) y1 += dy;
-      if (e.shiftKey && h.length === 2) { // keep aspect ratio
+      const keep = a.type === 'image' ? !e.shiftKey : e.shiftKey; // images keep their ratio unless Shift
+      if (keep && h.length === 2) { // keep aspect ratio
         const ratio = st.w / Math.max(1, st.h);
         const w = Math.abs(x1 - x0), hh = w / ratio;
         if (h.includes('n')) y0 = y1 - hh * Math.sign(y1 - y0 || 1); else y1 = y0 + hh * Math.sign(y1 - y0 || 1);
@@ -1050,8 +1073,17 @@
   }
 
   // ------------------------------------------------------------ undo
-  function pushUndo() {
-    S.undo.push(JSON.stringify(S.annos));
+  // a snapshot is the shapes array, or { annos, sel } when the step also changed the selection (side by side)
+  const snapshot = (withSel) => JSON.stringify(withSel ? { annos: S.annos, sel: S.sel } : S.annos);
+  function restore(v) {
+    if (Array.isArray(v)) { S.annos = v; return; }
+    S.annos = v.annos;
+    S.sel = v.sel;
+    if (!S.sel) { S.phase = 'idle'; S.selectedId = null; }
+    layout();
+  }
+  function pushUndo(withSel = false) {
+    S.undo.push(snapshot(withSel));
     if (S.undo.length > 200) S.undo.shift();
     S.redo = [];
     syncTools();
@@ -1059,15 +1091,17 @@
   function undo() {
     commitText();
     if (!S.undo.length) return;
-    S.redo.push(JSON.stringify(S.annos));
-    S.annos = JSON.parse(S.undo.pop());
+    const v = JSON.parse(S.undo.pop());
+    S.redo.push(snapshot(!Array.isArray(v)));
+    restore(v);
     S.selectedId = null;
     syncTools(); buildOpts(); render();
   }
   function redo() {
     if (!S.redo.length) return;
-    S.undo.push(JSON.stringify(S.annos));
-    S.annos = JSON.parse(S.redo.pop());
+    const v = JSON.parse(S.redo.pop());
+    S.undo.push(snapshot(!Array.isArray(v)));
+    restore(v);
     S.selectedId = null;
     syncTools(); buildOpts(); render();
   }
@@ -1098,7 +1132,7 @@
       const h = handleAt(p);
       if (ah) c = ah === 'p1' || ah === 'p2' ? 'move' : CURSORS[ah];
       else if (h) c = CURSORS[h];
-      else if (LABELED.includes(S.tool) && S.annos.some((a) => a.type === S.tool && hit(a, p))) c = S.alt ? 'copy' : 'move';
+      else if (LIVE.includes(S.tool) && S.annos.some((a) => a.type === S.tool && hit(a, p))) c = S.alt ? 'copy' : 'move';
       else if (!S.tool) c = annoAt(p) ? (S.alt ? 'copy' : 'move') : inRect(p, S.sel) ? 'move' : 'crosshair';
       else if (S.tool === 'text') c = inRect(p, S.sel) ? 'text' : 'default';
       else c = inRect(p, S.sel) ? 'crosshair' : 'default';
@@ -1352,6 +1386,32 @@
       render();
       return;
     }
+    if (ENDS.includes(t)) {
+      // grab an existing arrow/line again: its end = adjust that end, its body = select (drag = move, Alt = copy)
+      const mine = S.annos.slice().reverse().filter((a) => a.type === t);
+      const near = (x, y) => Math.hypot(p.x - x, p.y - y) <= 8;
+      const endHit = mine.find((a) => near(a.x1, a.y1) || near(a.x2, a.y2));
+      if (endHit && !e.altKey) {
+        S.selectedId = endHit.id;
+        loadPrefsFrom(endHit);
+        buildOpts();
+        const h = near(endHit.x2, endHit.y2) ? 'p2' : 'p1';
+        S.drag = { kind: 'annoresize', id: endHit.id, h, start: JSON.parse(JSON.stringify(endHit)), p0: p, moved: false };
+        render();
+        return;
+      }
+      const bodyHit = mine.find((a) => hit(a, p));
+      if (bodyHit) {
+        S.selectedId = bodyHit.id;
+        S.picked = bodyHit.id;
+        loadPrefsFrom(bodyHit);
+        buildOpts();
+        S.drag = { kind: 'moveanno', id: bodyHit.id, last: p, moved: false, dup: e.altKey };
+        render();
+        return;
+      }
+    }
+    if (S.selectedId != null) { S.selectedId = null; buildOpts(); }
     let a;
     if (t === 'pen' || t === 'marker') a = { ...base, type: t, pts: [[p.x, p.y]], width: P.width };
     else if (t === 'line' || t === 'arrow' || t === 'measure') a = { ...base, type: t, x1: p.x, y1: p.y, x2: p.x, y2: p.y, width: P.width };
@@ -1533,6 +1593,7 @@
 
   function setClip(a) {
     S.clip = JSON.parse(JSON.stringify(a));
+    if (a.type === 'image') return; // its pixels live only in this capture
     try { localStorage.setItem('snapmark.clip', JSON.stringify(S.clip)); } catch { /* ignore */ }
   }
 
@@ -1559,7 +1620,7 @@
       try { S.clip = JSON.parse(localStorage.getItem('snapmark.clip') || 'null'); } catch { S.clip = null; }
       if (S.clip) S.clip.fresh = true; // copied in an earlier capture
     }
-    if (!S.clip) return;
+    if (!S.clip || (S.clip.type === 'image' && !IMGS.has(S.clip.key))) return;
     commitText();
     pushUndo();
     const a = cloneAnno(S.clip);
@@ -1575,6 +1636,75 @@
     S.picked = a.id;
     S.tool = null;
     syncTools(); buildOpts(); render();
+  }
+
+  const hasShapeClip = () => {
+    if (S.clip) return true;
+    try { return !!localStorage.getItem('snapmark.clip'); } catch { return false; }
+  };
+
+  // ---- pasted screenshots
+  async function pasteImage() {
+    if (busy) return;
+    commitText();
+    let r = null;
+    try { r = await api.clipboardImage(); } catch { r = null; }
+    if (!r) { toast('No image on the clipboard. Copy a screenshot first'); return; }
+    let im;
+    try {
+      im = r.png
+        ? await createImageBitmap(new Blob([r.png], { type: 'image/png' }))
+        : await createImageBitmap(new ImageData(new Uint8ClampedArray(r.rgba.buffer, r.rgba.byteOffset, r.w * r.h * 4), r.w, r.h));
+    } catch (err) { toast('Couldn’t read the image on the clipboard'); return; }
+    const key = `img${nextImg++}`;
+    IMGS.set(key, im);
+    let w = im.width / K, h = im.height / K; // 1 image pixel = 1 screen pixel
+    const fit = (maxW, maxH) => { const f = Math.min(1, maxW / w, maxH / h); w *= f; h *= f; };
+    pushUndo(true);
+    if (S.phase !== 'edit' || !S.sel) { // nothing selected yet: the pasted image becomes the screenshot
+      fit(W * 0.9, H * 0.9);
+      S.sel = { x: snap((W - w) / 2), y: snap((H - h) / 2), w: snap(w), h: snap(h) };
+      S.phase = 'edit';
+      w = S.sel.w; h = S.sel.h;
+    } else fit(S.sel.w * 0.9, S.sel.h * 0.9);
+    const s = S.sel;
+    const a = { id: nextId++, type: 'image', key, x: snap(s.x + (s.w - w) / 2), y: snap(s.y + (s.h - h) / 2), w, h };
+    S.annos.push(a);
+    S.selectedId = a.id; // auto-selected (not "picked"): Ctrl+C still copies the whole screenshot
+    S.tool = null;
+    syncTools(); buildOpts(); layout(); render();
+    toast('Pasted. Drag to move, corners to resize · Side by side in the bar above');
+  }
+
+  // put the selected pasted image right next to the screenshot (left if there is no room on the right), same height,
+  // and grow the selection so both are exported as one image
+  function sideBySide() {
+    const a = selectedAnno();
+    const im = a && a.type === 'image' && IMGS.get(a.key);
+    if (!im) return;
+    const s = S.sel;
+    const near = (u, v) => Math.abs(u - v) < 1;
+    if (near(a.h, s.h) && near(a.y, s.y) && (near(a.x, s.x) || near(a.x + a.w, s.x + s.w))) { toast('Already side by side'); return; }
+    const ratio = im.width / im.height;
+    let w = s.h * ratio, h = s.h;
+    // the image itself may already sit inside the selection: measure the screenshot part without it
+    const roomR = W - (s.x + s.w), roomL = s.x;
+    let side = roomR >= w ? 'r' : roomL >= w ? 'l' : roomR >= roomL ? 'r' : 'l';
+    const room = side === 'r' ? roomR : roomL;
+    if (room < 24) { toast('No room beside the screenshot. Make the selection smaller, then try again'); return; }
+    pushUndo(true);
+    let matte = null;
+    if (w > room) { // too wide: shrink it and fill the rest of the column, so no screen shows through
+      w = room; h = w / ratio;
+      matte = { id: nextId++, type: 'rect', x: side === 'r' ? s.x + s.w : s.x - w, y: s.y, w, h: s.h, color: '#FFFFFF', width: S.prefs.width || 4, fill: true, radius: 0 };
+    }
+    a.w = snap(w); a.h = snap(h);
+    a.x = side === 'r' ? s.x + s.w : snap(s.x - a.w);
+    a.y = snap(s.y + (s.h - a.h) / 2);
+    if (matte) { matte.x = a.x; matte.w = a.w; S.annos.splice(S.annos.indexOf(a), 0, matte); }
+    S.sel = side === 'r' ? { ...s, w: a.x + a.w - s.x } : { ...s, x: a.x, w: s.x + s.w - a.x };
+    layout(); render();
+    toast(matte ? 'Placed side by side (shrunk to fit the screen)' : 'Placed side by side');
   }
 
   function duplicate() {
@@ -1635,6 +1765,8 @@
       toast(`Copied ${val}`);
       return;
     }
+
+    if (mod && k === 'v' && (e.shiftKey || !hasShapeClip() || S.phase !== 'edit')) { e.preventDefault(); pasteImage(); return; }
 
     if (S.phase !== 'edit') {
       if (mod && k === 'a') { S.sel = { x: 0, y: 0, w: W, h: H }; S.phase = 'edit'; layout(); render(); }

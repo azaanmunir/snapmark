@@ -2,7 +2,7 @@
 
 Read this first in every new session, and update it before ending one.
 
-## Status (v0.2.0 Windows / v0.1.0 Mac, 2026-11-17, public at https://github.com/azaanmunir/snapmark)
+## Status (v0.2.1 Windows / v0.1.0 Mac, 2026-12-04, public at https://github.com/azaanmunir/snapmark)
 Working MVP. Overlay, all tools and export pass the headless smoke test (`npm test`). The macOS app is built and
 installed to `~/Applications/SnapMark.app`, with DMGs in `dist/`. The Windows NSIS installer and portable .exe are built in
 `dist/` but haven't been run on Windows yet. The live capture on real screens still needs the owner's
@@ -39,6 +39,10 @@ Screen Recording grant and a hands-on check.
 - [x] Update check (daily, GitHub releases → tray item + notification, Settings toggle + "Check now")
 - [x] Faster capture: pre-loaded overlay windows, GDI grab on Windows, no Windows open animation (~540 → ~170 ms)
 - [x] Smaller Windows build: English-only locales, unused Chromium DLLs dropped, max compression (~-80 MB installed)
+- [x] Arrows/lines/measure stay adjustable: with their own tool, drag an end to adjust, the body to move (Alt = copy)
+- [x] Paste a screenshot into the capture (toolbar button, Ctrl/⌘⇧V, or Ctrl/⌘V when no shape is copied); corners
+      resize keeping the ratio (Shift = free); "Side by side" puts it beside the selection at the same height and grows
+      the selection (shrinks + white backing column if the screen has no room). Undo restores the selection too.
 
 ## Next (suggested)
 - [x] **Released v0.2.0 for Windows** (2026-11-17): Tauri installer `SnapMark_0.2.0_x64-setup.exe` on GitHub
@@ -167,3 +171,20 @@ Screen Recording grant and a hands-on check.
   (Windows only, 2.5 MB installer, SHA-256 026d34dc…ebc5, re-downloaded and verified). Rebuilt the installer first
   because hooks.nsh had changed after the earlier build. README updated: Windows → new installer, Mac → v0.1.0.
   `npm run check` fails under cmd.exe on Windows (bash `for` loop); run the loop in Git Bash instead.
+- **2026-12-04**: Owner asked: arrows adjustable after placing, paste another screenshot into the capture, side by side,
+  and "sometimes laggy" (when opening a capture, dragging the selection, whole PC slows). Built the three features
+  (overlay.js: `LIVE`/`ENDS`, `IMGS` map + `image` shape, `pasteImage`, `sideBySide`, undo snapshots may carry `sel`;
+  new `clipboardImage()` in preload.js + tauri-bridge.js, `clipboard_image` command in main.rs, `clipboard:image` in
+  Electron main.js). Smoke test: ARROW OK + PASTE OK added (fake clipboard images). Real Tauri app over CDP: paste from
+  the real clipboard + side by side + copy = 1800x900 as expected. Known limit: blur/loupe/eyedropper read the frozen
+  screen, not pasted images. Shipped as **v0.2.1** (Windows): installed on the owner's PC (silent install, hotkey
+  tested) and published as a GitHub release (Tauri version bumped in tauri.conf.json, Cargo.toml, Cargo.lock;
+  package.json stays 0.1.0 for the Electron/Mac build).
+  Lag check (couldn't reproduce): overlay frames steady at 60 fps (drag selection, move shapes, 3 real blurs,
+  spotlight, 15 pen strokes, typing); no memory growth over 40 captures (~185 MB private); idle CPU ~0; log: 851 opens,
+  median 125 ms, ~1% over 250 ms (those also had slow grabs = busy PC); copies < 0.3 s. RustDesk.exe was using ~27% of
+  the GPU video encoder during the tests: a remote session makes full-screen changes (the dimmed overlay, dragging a
+  big selection) expensive. Asked the owner whether the lag happens only when connected remotely.
+  Test tools: `%TEMP%/claude/smperf/{perf,memtest,feat}.js` (CDP) and latency.ps1; the Windows Electron runtime for
+  `npm test` is unzipped from the Electron cache to `%TEMP%/claude/sm/electron45` (+ resources/app shim, run with
+  SM_ENTRY=scripts/smoke-test.js) because node_modules holds the Mac Electron.

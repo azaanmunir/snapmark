@@ -42,9 +42,11 @@ docs/LIGHTSHOT_ANALYSIS.md  PRIVATE, gitignored: owner's notes on Lightshot's UX
 * Annotations are plain JSON objects in `S.annos`; `drawAnnos(ctx, list)` is shared by screen render and export.
   To add a tool: add to `TOOLS`, `OPTS`, `startDraw/updateDraw`, `bbox`, `hit`, `moveAnno`, `drawAnno`, and
   `handleKind` (box | line | scale | none) for resize handles.
-* Text, number and pointer are "live" objects: with their own tool active, clicking one selects/drags it and a second
+* Text, number, pointer (and line/arrow/measure, `LIVE`) are "live" objects: with their own tool active, clicking one selects/drags it and a second
   click edits it. Numbers and pointers have an optional `label` (see `labelInfo`). There is one shared `<textarea>`
   editor: `S.editing = {a, isNew, field?: 'label'}`, and `commitText()` writes it back.
+* Pasted screenshots are `image` shapes holding only a `key`; pixels live in the `IMGS` map (keeps undo JSON small,
+  never saved to localStorage). `sideBySide()` grows `S.sel`; such undo steps store `{annos, sel}`.
 * Sizes are per tool: prefs `fontSize` (text), `numberSize`, `pointerSize` (`SIZEKEY`).
 * Undo = JSON snapshots (`pushUndo()` before any mutation).
 * Duplicating: Alt+drag a shape (copy made on first move), Ctrl/⌘D, the Duplicate button, or Ctrl/⌘C on a shape the

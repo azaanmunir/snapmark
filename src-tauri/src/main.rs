@@ -756,6 +756,23 @@ fn copy_text(text: String) -> Result<(), String> {
 #[tauri::command]
 fn save_prefs(patch: Value) { settings::save(&patch); }
 
+/// Image on the clipboard for the overlay's "paste screenshot": 8-byte header (width, height as u32 LE) + RGBA.
+/// Empty when the clipboard holds no image.
+#[tauri::command]
+fn clipboard_image() -> Response {
+    match arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
+        Ok(img) => {
+            let mut out = Vec::with_capacity(8 + img.bytes.len());
+            out.extend_from_slice(&(img.width as u32).to_le_bytes());
+            out.extend_from_slice(&(img.height as u32).to_le_bytes());
+            out.extend_from_slice(&img.bytes);
+            Response::new(out)
+        }
+        Err(_) => Response::new(Vec::new()),
+    }
+}
+
+
 #[tauri::command]
 fn pin_png(app: AppHandle, window: WebviewWindow) -> Response {
     let png = st(&app).pins.get(window.label()).map(|p| p.png.clone()).unwrap_or_default();
@@ -878,7 +895,7 @@ fn main() {
         .manage(Mutex::new(State { spike_runs, ..Default::default() }))
         .on_menu_event(on_menu)
         .invoke_handler(tauri::generate_handler![
-            overlay_loaded, overlay_frame, overlay_ready, overlay_cancel, overlay_finish, copy_text, save_prefs,
+            overlay_loaded, overlay_frame, overlay_ready, overlay_cancel, overlay_finish, copy_text, save_prefs, clipboard_image,
             pin_png, pin_loaded, pin_move, pin_zoom, pin_action, pin_menu,
             settings_get, settings_set, settings_choose_dir, settings_suspend_hotkeys, open_save_dir, check_updates,
         ])

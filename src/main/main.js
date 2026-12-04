@@ -493,6 +493,7 @@ ipcMain.on('overlay:cancel', () => { log('overlay cancel'); closeOverlays(); });
 ipcMain.on('overlay:prefs', (_e, patch) => settings.save(patch));
 
 ipcMain.on('clipboard:text', (_e, text) => clip.writeText(text).catch((e) => log('copy text failed', String(e))));
+ipcMain.handle('clipboard:image', () => clip.readPng().catch(() => null)); // overlay: paste a screenshot
 
 ipcMain.handle('overlay:finish', async (e, { action, png, rect }) => {
   const o = overlayFor(e.sender);

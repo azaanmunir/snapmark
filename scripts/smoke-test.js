@@ -34,6 +34,15 @@ app.whenReady().then(async () => {
   ipcMain.on('overlay:prefs', () => {});
   ipcMain.on('clipboard:text', (_e, t) => results.push(`clipboard:${t}`));
   ipcMain.on('overlay:cancel', () => results.push('cancel'));
+  // "paste a screenshot": a tall narrow image first (fits beside the selection), then a wide one (needs shrinking)
+  const { nativeImage } = require('electron');
+  const fakeImage = (w, h, [r, g, b]) => {
+    const px = Buffer.alloc(w * h * 4);
+    for (let i = 0; i < w * h; i++) { const edge = i % w < 6 || i % w >= w - 6; px[i * 4] = edge ? 0 : b; px[i * 4 + 1] = edge ? 0 : g; px[i * 4 + 2] = edge ? 0 : r; px[i * 4 + 3] = 255; }
+    return nativeImage.createFromBitmap(px, { width: w, height: h }).toPNG();
+  };
+  const clipImages = [fakeImage(200, 800, [52, 199, 89]), fakeImage(900, 500, [255, 149, 0])];
+  ipcMain.handle('clipboard:image', () => clipImages.shift() || null);
   ipcMain.handle('overlay:finish', (_e, { action, png, rect }) => {
     fs.writeFileSync(path.join(OUT, `export-${action}.png`), Buffer.from(png));
     results.push(`finish:${action}:${Math.round(rect.w)}x${Math.round(rect.h)}`);
@@ -189,20 +198,60 @@ app.whenReady().then(async () => {
   console.log(dupOk ? 'DUPLICATE OK' : 'DUPLICATE FAILED', JSON.stringify({ before, afterAlt, copiedShot, afterPaste, afterUndo }));
   await shot('06-duplicate.png');
 
+  // ---- arrows stay adjustable: with the Arrow tool, drag an end of an existing arrow, drag its body, still draw new ones
+  await key('A');
+  const arrow0 = await js(`(({ id, x1, y1, x2, y2 }) => ({ id, x1, y1, x2, y2 }))(__S.annos.find(a => a.type === 'arrow'))`);
+  const nBeforeArrow = await js('__S.annos.length');
+  await dragFrom(arrow0.x2, arrow0.y2, arrow0.x2 - 60, arrow0.y2 - 40); // drag the tip
+  const arrow1 = await js(`(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }))(__S.annos.find(a => a.id === ${arrow0.id}))`);
+  const mx = (arrow1.x1 + arrow1.x2) / 2, my = (arrow1.y1 + arrow1.y2) / 2;
+  await dragFrom(mx, my, mx + 30, my + 20); // drag the middle
+  const arrow2 = await js(`(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }))(__S.annos.find(a => a.id === ${arrow0.id}))`);
+  await dragFrom(400, 500, 500, 380); // a new arrow away from the others
+  const nAfterArrow = await js('__S.annos.length');
+  const arrowOk = arrow1.x2 === arrow0.x2 - 60 && arrow1.y2 === arrow0.y2 - 40 && arrow1.x1 === arrow0.x1
+    && Math.round(arrow2.x1 - arrow1.x1) === 30 && Math.round(arrow2.y2 - arrow1.y2) === 20 && nAfterArrow === nBeforeArrow + 1;
+  console.log(arrowOk ? 'ARROW OK' : 'ARROW FAILED', JSON.stringify({ arrow0, arrow1, arrow2, nBeforeArrow, nAfterArrow }));
+
+  // ---- paste a screenshot (Ctrl+Shift+V), place it side by side, undo; then a wide one that has to shrink
+  const sel0 = await js('({ ...__S.sel })');
+  await key('V', [MOD, 'shift']);
+  await sleep(300);
+  const img1 = await js(`(() => { const a = __S.annos[__S.annos.length - 1]; return { type: a.type, w: a.w, h: a.h, selected: __S.selectedId === a.id, picked: __S.picked === a.id }; })()`);
+  const sbsBtn = () => js(`(() => { const b = [...document.querySelectorAll('button')].find(b => (b.dataset.tip || '').startsWith('Place side by side')); if (b) b.click(); return !!b; })()`);
+  const hadBtn = await sbsBtn();
+  await sleep(100);
+  const after1 = await js(`(() => { const a = __S.annos[__S.annos.length - 1]; return { a: { x: a.x, y: a.y, w: a.w, h: a.h }, sel: { ...__S.sel } }; })()`);
+  await shot('07-side-by-side.png');
+  await key('Z', [MOD]);
+  const selUndone = await js('({ ...__S.sel })');
+  await key('V', [MOD, 'shift']);
+  await sleep(300);
+  await sbsBtn();
+  await sleep(100);
+  const after2 = await js(`(() => { const n = __S.annos.length; const a = __S.annos[n - 1], m = __S.annos[n - 2]; return { a: { x: a.x, y: a.y, w: a.w, h: a.h }, matte: m.type === 'rect' && m.fill ? { x: m.x, y: m.y, w: m.w, h: m.h } : null, sel: { ...__S.sel } }; })()`);
+  await shot('08-side-by-side-shrunk.png');
+  const r1 = Math.round;
+  const pasteOk = img1.type === 'image' && r1(img1.w) === 100 && r1(img1.h) === 400 && img1.selected && !img1.picked && hadBtn
+    && r1(after1.a.h) === r1(sel0.h) && r1(after1.a.x) === r1(sel0.x + sel0.w) && r1(after1.sel.w) === r1(sel0.w + after1.a.w)
+    && r1(selUndone.w) === r1(sel0.w)
+    && after2.matte && r1(after2.sel.x) === 0 && r1(after2.matte.h) === r1(sel0.h) && after2.a.w <= sel0.x + 0.5;
+  console.log(pasteOk ? 'PASTE OK' : 'PASTE FAILED', JSON.stringify({ sel0, img1, hadBtn, after1, selUndone, after2 }));
+
   // eyedropper
   await key('I');
   await click(400, 200);
 
   // export via Copy shortcut
   await key('C', [process.platform === 'darwin' ? 'meta' : 'control']);
-  await sleep(800);
+  for (let i = 0; i < 50 && !results.some((r) => r.startsWith('finish:copy')); i++) await sleep(100);
   console.log('results', JSON.stringify(results));
   const exp = path.join(OUT, 'export-copy.png');
   if (fs.existsSync(exp)) {
     const { nativeImage } = require('electron');
     console.log('export size', JSON.stringify(nativeImage.createFromPath(exp).getSize()));
   }
-  const ok = textOk && labelOk && dupOk && s.n >= 12 && results.some((r) => r.startsWith('finish:copy')) && results.some((r) => r.startsWith('clipboard:#'));
+  const ok = textOk && labelOk && dupOk && arrowOk && pasteOk && s.n >= 12 && results.some((r) => r.startsWith('finish:copy')) && results.some((r) => r.startsWith('clipboard:#'));
   console.log(ok ? 'SMOKE OK' : 'SMOKE FAILED');
   app.exit(ok ? 0 : 1);
 });

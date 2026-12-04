@@ -23,6 +23,8 @@ window.ICONS = {
   pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   duplicate: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/><path d="M14.5 11.5v6M11.5 14.5h6"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
+  pasteImage: '<rect x="3" y="5" width="14" height="12" rx="2"/><circle cx="8" cy="9.5" r="1.5"/><path d="m3.5 16 4.5-4 3 2.5 2-1.5 3.5 3"/><path d="M19.5 14v6M16.5 17h6"/>',
+  sideBySide: '<rect x="2.5" y="5" width="9" height="14" rx="1.5"/><rect x="12.5" y="5" width="9" height="14" rx="1.5"/>',
   trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   fill: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 14 14 4M4 20 20 4M10 20 20 10" opacity=".7"/>',
 };
